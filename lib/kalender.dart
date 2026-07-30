@@ -12,11 +12,27 @@ class KalenderScreen extends StatefulWidget {
   State<KalenderScreen> createState() => _KalenderScreenState();
 }
 
+/// A single calendar appearance of an [event] at [dateTime]. For a
+/// recurring event this may be a future weekly occurrence that was never
+/// itself stored — [event] always points back at the original stored
+/// entity (needed so edit/delete can find it in storage), while
+/// [dateTime] is the specific occurrence's date/time to display.
+class _Occurrence {
+  final AppEvent event;
+  final DateTime dateTime;
+  const _Occurrence(this.event, this.dateTime);
+}
+
 class _KalenderScreenState extends State<KalenderScreen> {
+  /// How many future occurrences to materialize for a recurring event,
+  /// matching the window the alarm-mode scheduler pre-arms.
+  static const int _recurringWeeksAhead = 52;
+  static const int _recurringMonthsAhead = 12;
+
   DateTime _focused = DateTime.now();
   final DateTime _today = DateTime.now();
   DateTime? _selectedDay;
-  List<AppEvent> _events = [];
+  List<_Occurrence> _occurrences = [];
 
   @override
   void initState() {
@@ -26,7 +42,34 @@ class _KalenderScreenState extends State<KalenderScreen> {
 
   Future<void> _loadEvents() async {
     final events = await StorageService.loadEvents();
-    setState(() => _events = events);
+    setState(() {
+      _occurrences = _buildOccurrences(events);
+    });
+  }
+
+  List<_Occurrence> _buildOccurrences(List<AppEvent> events) {
+    final result = <_Occurrence>[];
+    for (final e in events) {
+      result.add(_Occurrence(e, e.dateTime));
+      if (e.recurring) {
+        final count = e.recurrenceType == RecurrenceType.weekly
+            ? _recurringWeeksAhead
+            : _recurringMonthsAhead;
+        for (int i = 1; i <= count; i++) {
+          final next = e.recurrenceType == RecurrenceType.weekly
+              ? e.dateTime.add(Duration(days: 7 * i))
+              : DateTime(
+                  e.dateTime.year,
+                  e.dateTime.month + i,
+                  e.dateTime.day,
+                  e.dateTime.hour,
+                  e.dateTime.minute,
+                );
+          result.add(_Occurrence(e, next));
+        }
+      }
+    }
+    return result;
   }
 
   void _prevMonth() =>
@@ -34,30 +77,23 @@ class _KalenderScreenState extends State<KalenderScreen> {
   void _nextMonth() =>
       setState(() => _focused = DateTime(_focused.year, _focused.month + 1));
 
-  bool _hasEvent(DateTime day) => _events.any(
-    (e) =>
-        e.dateTime.year == day.year &&
-        e.dateTime.month == day.month &&
-        e.dateTime.day == day.day,
+  bool _hasEvent(DateTime day) => _occurrences.any(
+    (o) =>
+        o.dateTime.year == day.year &&
+        o.dateTime.month == day.month &&
+        o.dateTime.day == day.day,
   );
 
-  List<AppEvent> _eventsForDay(DateTime day) =>
-      (_events
+  List<_Occurrence> _eventsForDay(DateTime day) =>
+      (_occurrences
           .where(
-            (e) =>
-                e.dateTime.year == day.year &&
-                e.dateTime.month == day.month &&
-                e.dateTime.day == day.day,
+            (o) =>
+                o.dateTime.year == day.year &&
+                o.dateTime.month == day.month &&
+                o.dateTime.day == day.day,
           )
           .toList()
         ..sort((a, b) => a.dateTime.compareTo(b.dateTime)));
-
-  AppEvent? _nextEvent() {
-    final now = DateTime.now();
-    final upcoming = _events.where((e) => e.dateTime.isAfter(now)).toList()
-      ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
-    return upcoming.isEmpty ? null : upcoming.first;
-  }
 
   String _dayHeaderLabel(DateTime day) {
     final now = DateTime.now();
@@ -144,13 +180,14 @@ class _KalenderScreenState extends State<KalenderScreen> {
     setState(() => _selectedDay = day);
   }
 
-  void _showEventDialog(AppEvent e) {
+  void _showEventDialog(_Occurrence occ) {
+    final e = occ.event;
     // Build alarm description
     final List<String> alarmLines = [];
-    alarmLines.add('at event · ${_fmtTime(e.dateTime)}');
+    alarmLines.add('at event · ${_fmtTime(occ.dateTime)}');
     if (e.customAlarm && e.customAlarmOffsets.isNotEmpty) {
       for (final offset in e.customAlarmOffsets) {
-        final t = e.dateTime.subtract(Duration(minutes: offset));
+        final t = occ.dateTime.subtract(Duration(minutes: offset));
         alarmLines.add(
           'custom · ${_fmtTime(t)} (${_offsetLabel(offset)} before)',
         );
@@ -180,7 +217,7 @@ class _KalenderScreenState extends State<KalenderScreen> {
               ),
               const SizedBox(height: 4),
               Text(
-                _fmtDateLong(e.dateTime),
+                _fmtDateLong(occ.dateTime),
                 style: TextStyle(
                   color: Colors.white.withOpacity(0.35),
                   fontSize: 11,
@@ -191,12 +228,7 @@ class _KalenderScreenState extends State<KalenderScreen> {
               if (e.place.isNotEmpty) _dialogRow(Icons.place_outlined, e.place),
               if (e.note.isNotEmpty) _dialogRow(Icons.notes, e.note),
               if (e.recurring) ...[
-                _dialogRow(
-                  Icons.repeat,
-                  e.recurringDays.isEmpty
-                      ? 'recurring'
-                      : 'every ${_recurringLabel(e.recurringDays)}',
-                ),
+                _dialogRow(Icons.repeat, e.recurrenceType.label),
               ],
               _dialogRow(Icons.notifications_outlined, alarmText),
               const SizedBox(height: 12),
@@ -239,12 +271,6 @@ class _KalenderScreenState extends State<KalenderScreen> {
     return '$minutes min';
   }
 
-  String _recurringLabel(List<int> days) {
-    const names = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'];
-    final sorted = [...days]..sort();
-    return sorted.map((d) => names[d - 1]).join(', ');
-  }
-
   Widget _dialogRow(IconData icon, String text) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
@@ -272,8 +298,7 @@ class _KalenderScreenState extends State<KalenderScreen> {
     final days = _buildCalendarDays();
     final selectedEvs = _selectedDay != null
         ? _eventsForDay(_selectedDay!)
-        : <AppEvent>[];
-    final next = _nextEvent();
+        : <_Occurrence>[];
     final shownDay = _selectedDay;
 
     return Scaffold(
@@ -370,10 +395,10 @@ class _KalenderScreenState extends State<KalenderScreen> {
                           '${day.day}',
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            color: !isThisMonth
-                                ? Colors.white.withOpacity(0.15)
-                                : isToday
+                            color: isToday
                                 ? AppColors.orange
+                                : !isThisMonth
+                                ? Colors.white.withOpacity(0.15)
                                 : Colors.white.withOpacity(hasEv ? 1.0 : 0.7),
                             fontSize: 23,
                             fontWeight: isToday || isSelected
@@ -445,7 +470,7 @@ class _KalenderScreenState extends State<KalenderScreen> {
                                         ),
                                         Expanded(
                                           child: Text(
-                                            e.name,
+                                            e.event.name,
                                             style: const TextStyle(
                                               color: Colors.white,
                                               fontSize: 18,
@@ -454,7 +479,7 @@ class _KalenderScreenState extends State<KalenderScreen> {
                                           ),
                                         ),
                                         Text(
-                                          e.place,
+                                          e.event.place,
                                           style: TextStyle(
                                             color: Colors.white.withOpacity(
                                               0.3,
@@ -468,31 +493,6 @@ class _KalenderScreenState extends State<KalenderScreen> {
                                 ),
                               )
                               .toList(),
-                        )
-                      : next != null
-                      ? Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                next.name,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 30,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                              Text(
-                                _fmtTime(next.dateTime),
-                                style: TextStyle(
-                                  color: Colors.white.withOpacity(0.45),
-                                  fontSize: 24,
-                                ),
-                              ),
-                            ],
-                          ),
                         )
                       : const SizedBox(),
                 ),

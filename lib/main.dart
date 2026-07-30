@@ -1,5 +1,6 @@
 import 'package:alarm/alarm.dart';
 import 'package:bettas_alarm/notification.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'kalender.dart';
@@ -110,16 +111,16 @@ class _NavItem extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 12),
+          padding: const EdgeInsets.symmetric(vertical: 20),
           color: selected ? color : Colors.black,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, color: Colors.white, size: 20),
-              const SizedBox(height: 3),
+              Icon(icon, color: Colors.white, size: 30),
+              const SizedBox(height: 5),
               Text(
                 label,
-                style: const TextStyle(color: Colors.white, fontSize: 10),
+                style: const TextStyle(color: Colors.white, fontSize: 14),
               ),
             ],
           ),
@@ -134,6 +135,33 @@ class AppColors {
   static const brown = Color(0xFF502808);
   static const green = Color(0xFF143508);
   static const purple = Color(0xFF2A0050);
+}
+
+/// [DefaultMaterialLocalizations] hardcodes Sunday as the first day of the
+/// week; this variant starts on Monday so [showDatePicker] matches the
+/// custom Monday-first grid in [KalenderScreen].
+class _MondayFirstMaterialLocalizations extends DefaultMaterialLocalizations {
+  const _MondayFirstMaterialLocalizations();
+
+  @override
+  int get firstDayOfWeekIndex => 1;
+}
+
+class MondayFirstLocalizationsDelegate
+    extends LocalizationsDelegate<MaterialLocalizations> {
+  const MondayFirstLocalizationsDelegate();
+
+  @override
+  bool isSupported(Locale locale) => locale.languageCode == 'en';
+
+  @override
+  Future<MaterialLocalizations> load(Locale locale) =>
+      SynchronousFuture<MaterialLocalizations>(
+        const _MondayFirstMaterialLocalizations(),
+      );
+
+  @override
+  bool shouldReload(MondayFirstLocalizationsDelegate old) => false;
 }
 
 /// How a calendar event should alert the user.
@@ -165,6 +193,31 @@ extension EventAlertModeLabel on EventAlertMode {
   }
 }
 
+/// How a recurring event repeats.
+enum RecurrenceType { weekly, monthly }
+
+extension RecurrenceTypeLabel on RecurrenceType {
+  String get label {
+    switch (this) {
+      case RecurrenceType.weekly:
+        return 'weekly';
+      case RecurrenceType.monthly:
+        return 'monthly';
+    }
+  }
+
+  String toJson() => name;
+
+  static RecurrenceType fromJson(String? value) {
+    switch (value) {
+      case 'monthly':
+        return RecurrenceType.monthly;
+      default:
+        return RecurrenceType.weekly;
+    }
+  }
+}
+
 /// Predefined custom alarm offsets in minutes.
 class AlarmOffset {
   static const int min15 = 15;
@@ -183,6 +236,17 @@ class AlarmOffset {
     if (minutes == day1) return '1 day';
     if (minutes == week1) return '1 week';
     if (minutes == month1) return '1 month';
+    if (minutes % 1440 == 0) {
+      final days = minutes ~/ 1440;
+      return '$days day${days == 1 ? '' : 's'}';
+    }
+    if (minutes % 60 == 0) {
+      final hours = minutes ~/ 60;
+      return '$hours hour${hours == 1 ? '' : 's'}';
+    }
+    if (minutes > 60) {
+      return '${minutes ~/ 60}h ${minutes % 60}min';
+    }
     return '$minutes min';
   }
 }
@@ -198,7 +262,7 @@ class AppEvent {
   final List<int> customAlarmOffsets;
 
   final bool recurring;
-  final List<int> recurringDays;
+  final RecurrenceType recurrenceType;
 
   /// Controls how event reminders alert: none / notification / alarm.
   final EventAlertMode alertMode;
@@ -211,7 +275,7 @@ class AppEvent {
     this.customAlarm = false,
     this.customAlarmOffsets = const [],
     this.recurring = false,
-    this.recurringDays = const [],
+    this.recurrenceType = RecurrenceType.weekly,
     this.alertMode = EventAlertMode.notification,
   });
 
@@ -223,7 +287,7 @@ class AppEvent {
     bool? customAlarm,
     List<int>? customAlarmOffsets,
     bool? recurring,
-    List<int>? recurringDays,
+    RecurrenceType? recurrenceType,
     EventAlertMode? alertMode,
   }) {
     return AppEvent(
@@ -234,7 +298,7 @@ class AppEvent {
       customAlarm: customAlarm ?? this.customAlarm,
       customAlarmOffsets: customAlarmOffsets ?? this.customAlarmOffsets,
       recurring: recurring ?? this.recurring,
-      recurringDays: recurringDays ?? this.recurringDays,
+      recurrenceType: recurrenceType ?? this.recurrenceType,
       alertMode: alertMode ?? this.alertMode,
     );
   }
@@ -247,7 +311,7 @@ class AppEvent {
     'customAlarm': customAlarm,
     'customAlarmOffsets': customAlarmOffsets,
     'recurring': recurring,
-    'recurringDays': recurringDays,
+    'recurrenceType': recurrenceType.toJson(),
     'alertMode': alertMode.toJson(),
   };
 
@@ -263,11 +327,9 @@ class AppEvent {
             .toList() ??
         [],
     recurring: json['recurring'] as bool? ?? false,
-    recurringDays:
-        (json['recurringDays'] as List<dynamic>?)
-            ?.map((e) => e as int)
-            .toList() ??
-        [],
+    recurrenceType: RecurrenceTypeLabel.fromJson(
+      json['recurrenceType'] as String?,
+    ),
     alertMode: EventAlertModeLabel.fromJson(json['alertMode'] as String?),
   );
 }

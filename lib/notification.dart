@@ -9,6 +9,12 @@ class NotificationService {
   static final _plugin = FlutterLocalNotificationsPlugin();
   static tz.Location? _location;
 
+  /// The `alarm` package has no native repeat, so a recurring alarm is
+  /// pre-scheduled as this many individual one-shot occurrences: one
+  /// year's worth of weekly alarms, or a year's worth of monthly ones.
+  static const int _recurringAlarmWeeklyOccurrences = 52;
+  static const int _recurringAlarmMonthlyOccurrences = 12;
+
   static const _notifDetails = NotificationDetails(
     android: AndroidNotificationDetails(
       'betta_alarm',
@@ -125,10 +131,28 @@ class NotificationService {
       '@  customAlarm=${event.customAlarm}, offsets=${event.customAlarm ? event.customAlarmOffsets : []}',
     );
     print(
-      '@  recurring=${event.recurring}, days=${event.recurring ? event.recurringDays : []}',
+      '@  recurring=${event.recurring}, type=${event.recurring ? event.recurrenceType : null}',
     );
 
-    if (eventDt.isAfter(now)) {
+    if (event.recurring) {
+      final matchComponents = event.recurrenceType == RecurrenceType.weekly
+          ? DateTimeComponents.dayOfWeekAndTime
+          : DateTimeComponents.dayOfMonthAndTime;
+      final firstOccurrence = eventDt.isAfter(now)
+          ? eventDt
+          : _nextRecurrence(eventDt, event.recurrenceType, now);
+      print(
+        '@  -> scheduling recurring (${event.recurrenceType.label}) notification, '
+        'first occurrence at $firstOccurrence (id=$idBase)',
+      );
+      await _scheduleRecurringNotification(
+        id: idBase,
+        title: event.name,
+        body: event.note.isNotEmpty ? event.note : '',
+        firstOccurrence: firstOccurrence,
+        matchComponents: matchComponents,
+      );
+    } else if (eventDt.isAfter(now)) {
       print('@  -> scheduling main notification at $eventDt (id=$idBase)');
       await _scheduleOnce(
         id: idBase,
@@ -166,21 +190,6 @@ class NotificationService {
       }
     }
 
-    if (event.recurring && event.recurringDays.isNotEmpty) {
-      for (final day in event.recurringDays) {
-        print(
-          '@  -> scheduling weekly recurring on weekday=$day at ${eventDt.hour}:${eventDt.minute} (id=${idBase + 100 + day})',
-        );
-        await _scheduleWeekly(
-          id: idBase + 100 + day,
-          title: event.name,
-          body: event.place.isNotEmpty ? event.place : 'recurring',
-          weekday: day,
-          hour: eventDt.hour,
-          minute: eventDt.minute,
-        );
-      }
-    }
   }
 
   static Future<void> _scheduleAlarmForEvent(AppEvent event, int idBase) async {
@@ -193,7 +202,30 @@ class NotificationService {
       '@  customAlarm=${event.customAlarm}, offsets=${event.customAlarm ? event.customAlarmOffsets : []}',
     );
 
-    if (eventDt.isAfter(now)) {
+    if (event.recurring) {
+      final occurrenceCount = event.recurrenceType == RecurrenceType.weekly
+          ? _recurringAlarmWeeklyOccurrences
+          : _recurringAlarmMonthlyOccurrences;
+      final firstOccurrence = eventDt.isAfter(now)
+          ? eventDt
+          : _nextRecurrence(eventDt, event.recurrenceType, now);
+      for (int i = 0; i < occurrenceCount; i++) {
+        final wakeAt = _addRecurrence(firstOccurrence, event.recurrenceType, i);
+        final id = _recurringAlarmId(idBase, i);
+        print(
+          '@  -> setting recurring (${event.recurrenceType.label}) alarm, '
+          'occurrence=$i at $wakeAt (id=$id)',
+        );
+        await alarm_pkg.Alarm.set(
+          alarmSettings: _buildAlarmSettings(
+            id: id,
+            title: event.name,
+            body: event.note.isNotEmpty ? event.note : '',
+            wakeAt: wakeAt,
+          ),
+        );
+      }
+    } else if (eventDt.isAfter(now)) {
       print('@  -> setting alarm at $eventDt (id=$idBase)');
       await alarm_pkg.Alarm.set(
         alarmSettings: _buildAlarmSettings(
@@ -232,6 +264,67 @@ class NotificationService {
         }
       }
     }
+
+  }
+
+  /// The next future date/time matching [base]'s weekday-and-time (weekly)
+  /// or day-of-month-and-time (monthly), on or after [now].
+  static DateTime _nextRecurrence(
+    DateTime base,
+    RecurrenceType type,
+    DateTime now,
+  ) {
+    if (type == RecurrenceType.weekly) {
+      var scheduled = DateTime(
+        now.year,
+        now.month,
+        now.day,
+        base.hour,
+        base.minute,
+      );
+      while (scheduled.weekday != base.weekday) {
+        scheduled = scheduled.add(const Duration(days: 1));
+      }
+      if (scheduled.isBefore(now)) {
+        scheduled = scheduled.add(const Duration(days: 7));
+      }
+      return scheduled;
+    }
+    var scheduled = DateTime(
+      now.year,
+      now.month,
+      base.day,
+      base.hour,
+      base.minute,
+    );
+    if (scheduled.isBefore(now)) {
+      scheduled = DateTime(
+        scheduled.year,
+        scheduled.month + 1,
+        base.day,
+        base.hour,
+        base.minute,
+      );
+    }
+    return scheduled;
+  }
+
+  /// [base] advanced forward by [n] recurrence intervals (weeks or months).
+  static DateTime _addRecurrence(DateTime base, RecurrenceType type, int n) {
+    if (type == RecurrenceType.weekly) {
+      return base.add(Duration(days: 7 * n));
+    }
+    return DateTime(
+      base.year,
+      base.month + n,
+      base.day,
+      base.hour,
+      base.minute,
+    );
+  }
+
+  static int _recurringAlarmId(int idBase, int occurrence) {
+    return idBase + 200 + occurrence;
   }
 
   static alarm_pkg.AlarmSettings _buildAlarmSettings({
@@ -270,12 +363,12 @@ class NotificationService {
     for (int i = 1; i <= 6; i++) {
       await _plugin.cancel(id: idBase + i);
     }
-    for (int day = 1; day <= 7; day++) {
-      await _plugin.cancel(id: idBase + 100 + day);
-    }
     await alarm_pkg.Alarm.stop(idBase);
     for (int i = 1; i <= 6; i++) {
       await alarm_pkg.Alarm.stop(idBase + i);
+    }
+    for (int i = 0; i < _recurringAlarmWeeklyOccurrences; i++) {
+      await alarm_pkg.Alarm.stop(_recurringAlarmId(idBase, i));
     }
   }
 
@@ -315,59 +408,43 @@ class NotificationService {
     }
   }
 
-  static Future<void> _scheduleWeekly({
+  static Future<void> _scheduleRecurringNotification({
     required int id,
     required String title,
     required String body,
-    required int weekday,
-    required int hour,
-    required int minute,
+    required DateTime firstOccurrence,
+    required DateTimeComponents matchComponents,
   }) async {
-    final loc = _loc;
-    final now = tz.TZDateTime.now(loc);
-    var scheduled = tz.TZDateTime(
-      loc,
-      now.year,
-      now.month,
-      now.day,
-      hour,
-      minute,
-    );
-    while (scheduled.weekday != weekday) {
-      scheduled = scheduled.add(const Duration(days: 1));
-    }
-    if (scheduled.isBefore(now)) {
-      scheduled = scheduled.add(const Duration(days: 7));
-    }
+    final tzDate = tz.TZDateTime.from(firstOccurrence, _loc);
     print(
-      '@[NotificationService] _scheduleWeekly: id=$id, weekday=$weekday, time=$hour:$minute',
+      '@[NotificationService] _scheduleRecurringNotification: id=$id, '
+      'match=$matchComponents, first occurrence=$tzDate',
     );
-    print('@  first occurrence scheduled for: $scheduled');
     try {
       await _plugin.zonedSchedule(
         id: id,
         title: title,
         body: body,
-        scheduledDate: scheduled,
+        scheduledDate: tzDate,
         notificationDetails: _recurringDetails,
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+        matchDateTimeComponents: matchComponents,
       );
-      print('@  -> weekly zonedSchedule SUCCESS (exact)');
+      print('@  -> recurring zonedSchedule SUCCESS (exact)');
     } catch (e) {
       print(
-        '@  -> weekly zonedSchedule FAILED (exact): $e — retrying with inexact',
+        '@  -> recurring zonedSchedule FAILED (exact): $e — retrying with inexact',
       );
       await _plugin.zonedSchedule(
         id: id,
         title: title,
         body: body,
-        scheduledDate: scheduled,
+        scheduledDate: tzDate,
         notificationDetails: _recurringDetails,
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+        matchDateTimeComponents: matchComponents,
       );
-      print('@  -> weekly zonedSchedule SUCCESS (inexact)');
+      print('@  -> recurring zonedSchedule SUCCESS (inexact)');
     }
   }
 

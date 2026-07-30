@@ -19,7 +19,7 @@ class _AddEventScreenState extends State<AddEventScreen> {
   bool _customAlarm = false;
   Set<int> _customAlarmOffsets = {};
   bool _recurring = false;
-  Set<int> _recurringDays = {};
+  RecurrenceType _recurrenceType = RecurrenceType.weekly;
 
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
@@ -27,74 +27,38 @@ class _AddEventScreenState extends State<AddEventScreen> {
       initialDate: _date,
       firstDate: DateTime.now(),
       lastDate: DateTime.now().add(const Duration(days: 365 * 5)),
-      builder: (context, child) => Theme(
-        data: ThemeData.dark().copyWith(
-          colorScheme: const ColorScheme.dark(primary: AppColors.brown),
+      builder: (context, child) => Localizations.override(
+        context: context,
+        locale: const Locale('en', 'US'),
+        delegates: const [MondayFirstLocalizationsDelegate()],
+        child: Theme(
+          data: ThemeData.dark().copyWith(
+            colorScheme: const ColorScheme.dark(primary: AppColors.brown),
+          ),
+          child: child!,
         ),
-        child: child!,
       ),
     );
     if (picked != null) setState(() => _date = picked);
   }
 
   Future<void> _pickTime() async {
-    DateTime temp = DateTime(2000, 1, 1, _time.hour, _time.minute);
-    await showCupertinoModalPopup<void>(
+    final picked = await showTimePicker(
       context: context,
-      builder: (_) => Container(
-        color: const Color(0xFF1C0A00),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                CupertinoButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(
-                    'cancel',
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(0.5),
-                      fontFamily: 'PixelifySans',
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-                CupertinoButton(
-                  onPressed: () {
-                    setState(
-                      () => _time = TimeOfDay(
-                        hour: temp.hour,
-                        minute: temp.minute,
-                      ),
-                    );
-                    Navigator.pop(context);
-                  },
-                  child: const Text(
-                    'done',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontFamily: 'PixelifySans',
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            SizedBox(
-              height: 180,
-              child: CupertinoDatePicker(
-                mode: CupertinoDatePickerMode.time,
-                initialDateTime: temp,
-                use24hFormat: true,
-                onDateTimeChanged: (dt) => temp = dt,
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
+      initialTime: const TimeOfDay(hour: 0, minute: 0),
+      initialEntryMode: TimePickerEntryMode.input,
+      emptyInitialInput: true,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+        child: Theme(
+          data: ThemeData.dark().copyWith(
+            colorScheme: const ColorScheme.dark(primary: AppColors.brown),
+          ),
+          child: child!,
         ),
       ),
     );
+    if (picked != null) setState(() => _time = picked);
   }
 
   void _save() {
@@ -115,7 +79,7 @@ class _AddEventScreenState extends State<AddEventScreen> {
       customAlarm: _customAlarm,
       customAlarmOffsets: _customAlarmOffsets.toList(),
       recurring: _recurring,
-      recurringDays: _recurringDays.toList()..sort(),
+      recurrenceType: _recurrenceType,
     );
     Navigator.pop(context, event);
   }
@@ -254,7 +218,193 @@ class _AddEventScreenState extends State<AddEventScreen> {
   Widget _divider() =>
       Divider(color: Colors.white.withOpacity(0.12), thickness: 1);
 
+  Future<void> _pickCustomOffset() async {
+    const units = ['min', 'hours', 'days'];
+    const unitMinutes = [1, 60, 1440];
+    int unitIndex = 0;
+    final valueCtrl = TextEditingController();
+    await showCupertinoModalPopup<void>(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (context, setModalState) => Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(context).viewInsets.bottom,
+          ),
+          child: Container(
+            color: const Color(0xFF1C0A00),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    CupertinoButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text(
+                        'cancel',
+                        style: TextStyle(
+                          color: Colors.white.withOpacity(0.5),
+                          fontFamily: 'PixelifySans',
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    CupertinoButton(
+                      onPressed: () {
+                        final value = int.tryParse(valueCtrl.text) ?? 0;
+                        if (value > 0) {
+                          final minutes = value * unitMinutes[unitIndex];
+                          setState(() => _customAlarmOffsets.add(minutes));
+                        }
+                        Navigator.pop(context);
+                      },
+                      child: const Text(
+                        'done',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontFamily: 'PixelifySans',
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 70,
+                        child: CupertinoTextField(
+                          controller: valueCtrl,
+                          autofocus: true,
+                          keyboardType: TextInputType.number,
+                          textAlign: TextAlign.center,
+                          placeholder: '0',
+                          placeholderStyle: TextStyle(
+                            color: Colors.white.withOpacity(0.25),
+                            fontFamily: 'PixelifySans',
+                            fontSize: 20,
+                          ),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontFamily: 'PixelifySans',
+                            fontSize: 20,
+                          ),
+                          decoration: BoxDecoration(
+                            border: Border(
+                              bottom: BorderSide(
+                                color: Colors.white.withOpacity(0.4),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: List.generate(units.length, (i) {
+                            final selected = unitIndex == i;
+                            return GestureDetector(
+                              onTap: () =>
+                                  setModalState(() => unitIndex = i),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: selected
+                                      ? Colors.white
+                                      : Colors.transparent,
+                                  border: Border.all(
+                                    color: selected
+                                        ? Colors.white
+                                        : Colors.white.withOpacity(0.3),
+                                    width: 1,
+                                  ),
+                                ),
+                                child: Text(
+                                  units[i],
+                                  style: TextStyle(
+                                    color: selected
+                                        ? AppColors.brown
+                                        : Colors.white,
+                                    fontSize: 12,
+                                    fontFamily: 'PixelifySans',
+                                  ),
+                                ),
+                              ),
+                            );
+                          }),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _offsetChip(int offset, bool selected, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? Colors.white : Colors.transparent,
+          border: Border.all(
+            color: selected ? Colors.white : Colors.white.withOpacity(0.3),
+            width: 1,
+          ),
+        ),
+        child: Text(
+          AlarmOffset.label(offset),
+          style: TextStyle(
+            color: selected ? AppColors.brown : Colors.white,
+            fontSize: 11,
+            fontFamily: 'PixelifySans',
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _addCustomOffsetChip() {
+    return GestureDetector(
+      onTap: _pickCustomOffset,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          border: Border.all(color: Colors.white.withOpacity(0.3), width: 1),
+        ),
+        child: Text(
+          '+ custom',
+          style: TextStyle(
+            color: Colors.white.withOpacity(0.7),
+            fontSize: 11,
+            fontFamily: 'PixelifySans',
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _customAlarmPanel() {
+    final customOffsets =
+        _customAlarmOffsets.where((o) => !AlarmOffset.all.contains(o)).toList()
+          ..sort();
     return AnimatedSize(
       duration: const Duration(milliseconds: 200),
       curve: Curves.easeInOut,
@@ -281,39 +431,28 @@ class _AddEventScreenState extends State<AddEventScreen> {
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
-                    children: AlarmOffset.all.map((offset) {
-                      final selected = _customAlarmOffsets.contains(offset);
-                      return GestureDetector(
-                        onTap: () => setState(() {
-                          selected
-                              ? _customAlarmOffsets.remove(offset)
-                              : _customAlarmOffsets.add(offset);
-                        }),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: selected ? Colors.white : Colors.transparent,
-                            border: Border.all(
-                              color: selected
-                                  ? Colors.white
-                                  : Colors.white.withOpacity(0.3),
-                              width: 1,
-                            ),
-                          ),
-                          child: Text(
-                            AlarmOffset.label(offset),
-                            style: TextStyle(
-                              color: selected ? AppColors.brown : Colors.white,
-                              fontSize: 11,
-                              fontFamily: 'PixelifySans',
-                            ),
-                          ),
+                    children: [
+                      ...AlarmOffset.all.map((offset) {
+                        final selected = _customAlarmOffsets.contains(offset);
+                        return _offsetChip(
+                          offset,
+                          selected,
+                          () => setState(() {
+                            selected
+                                ? _customAlarmOffsets.remove(offset)
+                                : _customAlarmOffsets.add(offset);
+                          }),
+                        );
+                      }),
+                      ...customOffsets.map(
+                        (offset) => _offsetChip(
+                          offset,
+                          true,
+                          () => setState(() => _customAlarmOffsets.remove(offset)),
                         ),
-                      );
-                    }).toList(),
+                      ),
+                      _addCustomOffsetChip(),
+                    ],
                   ),
                 ],
               ),
@@ -322,8 +461,38 @@ class _AddEventScreenState extends State<AddEventScreen> {
     );
   }
 
+  String _ordinal(int n) {
+    if (n >= 11 && n <= 13) return '${n}th';
+    switch (n % 10) {
+      case 1:
+        return '${n}st';
+      case 2:
+        return '${n}nd';
+      case 3:
+        return '${n}rd';
+      default:
+        return '${n}th';
+    }
+  }
+
+  String _recurrenceDescription() {
+    const weekdays = [
+      'monday',
+      'tuesday',
+      'wednesday',
+      'thursday',
+      'friday',
+      'saturday',
+      'sunday',
+    ];
+    final time = _fmtTime();
+    if (_recurrenceType == RecurrenceType.weekly) {
+      return 'repeats every ${weekdays[_date.weekday - 1]} at $time';
+    }
+    return 'repeats on the ${_ordinal(_date.day)} of every month at $time';
+  }
+
   Widget _recurringPanel() {
-    const days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
     return AnimatedSize(
       duration: const Duration(milliseconds: 200),
       curve: Curves.easeInOut,
@@ -339,7 +508,7 @@ class _AddEventScreenState extends State<AddEventScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'repeat on',
+                    'repeat',
                     style: TextStyle(
                       color: Colors.white.withOpacity(0.4),
                       fontSize: 10,
@@ -348,19 +517,16 @@ class _AddEventScreenState extends State<AddEventScreen> {
                   ),
                   const SizedBox(height: 8),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: List.generate(7, (i) {
-                      final dayNum = i + 1;
-                      final selected = _recurringDays.contains(dayNum);
+                    children: RecurrenceType.values.map((type) {
+                      final selected = _recurrenceType == type;
                       return GestureDetector(
-                        onTap: () => setState(() {
-                          selected
-                              ? _recurringDays.remove(dayNum)
-                              : _recurringDays.add(dayNum);
-                        }),
+                        onTap: () => setState(() => _recurrenceType = type),
                         child: Container(
-                          width: 34,
-                          height: 34,
+                          margin: const EdgeInsets.only(right: 6),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
                           decoration: BoxDecoration(
                             color: selected ? Colors.white : Colors.transparent,
                             border: Border.all(
@@ -370,21 +536,26 @@ class _AddEventScreenState extends State<AddEventScreen> {
                               width: 1,
                             ),
                           ),
-                          child: Center(
-                            child: Text(
-                              days[i],
-                              style: TextStyle(
-                                color: selected
-                                    ? AppColors.brown
-                                    : Colors.white,
-                                fontSize: 10,
-                                fontFamily: 'PixelifySans',
-                              ),
+                          child: Text(
+                            type.label,
+                            style: TextStyle(
+                              color: selected ? AppColors.brown : Colors.white,
+                              fontSize: 11,
+                              fontFamily: 'PixelifySans',
                             ),
                           ),
                         ),
                       );
-                    }),
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _recurrenceDescription(),
+                    style: TextStyle(
+                      color: Colors.white.withOpacity(0.4),
+                      fontSize: 10,
+                      fontFamily: 'PixelifySans',
+                    ),
                   ),
                 ],
               ),
